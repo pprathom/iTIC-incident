@@ -867,6 +867,8 @@ body.is-app {
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .grid-3 { display: grid; grid-template-columns: 1fr 1fr 0.8fr; gap: 8px; }
 .area-fields { display: grid; gap: 10px; }
+.area-point-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.area-point-actions .muted { font-size: 12px; }
 
 .filter-form .checkbox-field { padding-top: 0; }
 .filter-form .advanced { padding-top: 10px; }

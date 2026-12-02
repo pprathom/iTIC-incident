@@ -101,18 +101,18 @@ const el = {
   endDate: $('end_date'),
   keyword: $('keyword'),
   useArea: $('use-area'),
+  district: $('district'),
+  subdistrict: $('subdistrict'),
   lat: $('lat'),
   lon: $('lon'),
   buffer: $('buffer'),
+  clearPoint: $('clear-point'),
+  pointHint: $('point-hint'),
   limit: $('limit'),
   fetchAll: $('fetch-all'),
   searchBtn: $('search-btn'),
   resetBtn: $('reset-btn'),
   status: $('status-line'),
-  placeQuery: $('place-query'),
-  placeSearchBtn: $('place-search-btn'),
-  placeResultField: $('place-result-field'),
-  placeResult: $('place-result'),
 
   areaCard: $('area-card'),
   areaTitle: $('area-title'),
@@ -330,6 +330,8 @@ function showApp(session) {
   document.body.classList.add('is-app');
   // แสดงแผนที่ทันทีที่เข้าสู่ระบบ ไม่ต้องรอผลค้นหา
   if (initMap()) requestAnimationFrame(() => mapState.map.invalidateSize());
+  // รายชื่ออำเภอ/ตำบลโหลดได้หลังเข้าสู่ระบบเท่านั้น
+  loadAreaOptions(el.province.value).catch((error) => console.warn('areas:', error.message));
   loadEventsMeta();
   loadClusters().catch((error) => console.warn('clusters:', error.message));
 }
@@ -498,82 +500,141 @@ document.querySelectorAll('.date-chips').forEach((row) => {
   });
 });
 
+/* ---------------------------- area filters ---------------------------- */
+
+/** แคชรายชื่อพื้นที่ของแต่ละจังหวัด: provinceCode → Promise<{ districts }> */
+const areaRequests = new Map();
+
+function allOption(text) {
+  const option = document.createElement('option');
+  option.value = '';
+  option.textContent = text;
+  return option;
+}
+
+function selectedText(select) {
+  const option = select.selectedOptions && select.selectedOptions[0];
+  return option ? option.textContent : '';
+}
+
 function syncAreaInputs() {
   const on = el.useArea.checked;
-  for (const input of [el.lat, el.lon, el.buffer]) input.disabled = !on;
-  if (on && !el.lat.value) el.lat.value = '13.7563';
-  if (on && !el.lon.value) el.lon.value = '100.5018';
+  el.buffer.disabled = !on;
+  el.clearPoint.hidden = !(on && el.lat.value);
+  el.pointHint.textContent =
+    on && el.lat.value ? `จุดที่เลือก ${el.lat.value}, ${el.lon.value}` : 'ยังไม่ได้เลือกจุดบนแผนที่';
 }
 
-el.useArea.addEventListener('change', syncAreaInputs);
-
-/* ---------------------------- place search ---------------------------- */
-
-let placeItems = [];
-
-function applyPlace(index) {
-  const item = placeItems[index];
-  if (!item) return;
-  el.lat.value = item.lat.toFixed(6);
-  el.lon.value = item.lon.toFixed(6);
-  state.place = { name: item.name, displayName: item.displayName, lat: item.lat, lon: item.lon };
-  if (!el.useArea.checked) el.useArea.checked = true;
+/** ล้างจุดที่เลือกบนแผนที่ → กลับไปใช้พื้นที่จากรายการ (จังหวัด/อำเภอ/ตำบล) */
+function clearPointScope() {
+  el.useArea.checked = false;
+  el.lat.value = '';
+  el.lon.value = '';
+  state.place = null;
+  if (mapState.pin) mapState.pin.clearLayers();
+  mapState.pinMarker = null;
+  mapState.circle = null;
   syncAreaInputs();
-  if (mapState.ready) mapState.map.setView([item.lat, item.lon], 15, { animate: true });
-  if (mapState.pinMarker) mapState.pinMarker.setLatLng([item.lat, item.lon]);
-  if (mapState.circle) mapState.circle.setLatLng([item.lat, item.lon]);
 }
 
-el.placeSearchBtn.addEventListener('click', async () => {
-  const query = el.placeQuery.value.trim();
-  if (query.length < 2) {
-    setStatus('พิมพ์ชื่อสถานที่อย่างน้อย 2 ตัวอักษร', 'error');
+el.useArea.addEventListener('change', () => {
+  if (!el.useArea.checked) {
+    clearPointScope();
     return;
   }
+  // ยังไม่มีจุด: ใช้กึ่งกลางแผนที่ปัจจุบันเป็นจุดเริ่มต้น แล้วให้ผู้ใช้ลาก/คลิกปรับต่อ
+  if (!el.lat.value && mapState.ready) {
+    const center = mapState.map.getCenter();
+    movePin(center.lat, center.lng);
+  }
+  syncAreaInputs();
+});
 
-  el.placeSearchBtn.disabled = true;
-  el.placeSearchBtn.textContent = '…';
-  setStatus('กำลังค้นหาสถานที่…', 'busy');
+el.clearPoint.addEventListener('click', () => {
+  const hadPoint = Boolean(state.query && state.query.point);
+  clearPointScope();
+  if (hadPoint) requestSearch();
+});
+
+function fetchAreas(provinceCode) {
+  if (!areaRequests.has(provinceCode)) {
+    const request = api(`/api/areas?province=${encodeURIComponent(provinceCode)}`).catch((error) => {
+      areaRequests.delete(provinceCode);
+      throw error;
+    });
+    areaRequests.set(provinceCode, request);
+  }
+  return areaRequests.get(provinceCode);
+}
+
+async function loadAreaOptions(provinceCode) {
+  el.district.replaceChildren(allOption('ทุกอำเภอ/เขต'));
+  el.subdistrict.replaceChildren(allOption('ทุกตำบล/แขวง'));
+  el.district.disabled = true;
+  el.subdistrict.disabled = true;
+  if (!provinceCode) return;
 
   try {
-    const payload = await api(`/api/geocode?q=${encodeURIComponent(query)}`);
-    placeItems = payload.data || [];
-
-    if (placeItems.length === 0) {
-      el.placeResultField.hidden = true;
-      setStatus('ไม่พบสถานที่ที่ค้นหา ลองระบุชื่อให้ชัดเจนขึ้น', 'error');
-      return;
-    }
-
-    const options = placeItems.map((item, index) => {
+    const data = await fetchAreas(provinceCode);
+    const fragment = document.createDocumentFragment();
+    fragment.appendChild(allOption('ทุกอำเภอ/เขต'));
+    for (const district of data.districts || []) {
       const option = document.createElement('option');
-      option.value = String(index);
-      option.textContent = item.displayName;
-      return option;
-    });
-
-    el.placeResult.replaceChildren(...options);
-    el.placeResultField.hidden = false;
-    el.placeResult.selectedIndex = 0;
-    applyPlace(0);
-    setStatus(`พบ ${placeItems.length} สถานที่ — เลือกจากรายการ หรือแก้พิกัดเองได้`);
+      option.value = district.code;
+      option.textContent = district.name;
+      fragment.appendChild(option);
+    }
+    el.district.replaceChildren(fragment);
+    el.district.disabled = false;
   } catch (error) {
-    setStatus(error.message, 'error');
-  } finally {
-    el.placeSearchBtn.disabled = false;
-    el.placeSearchBtn.textContent = 'ค้นหา';
+    setStatus(`โหลดรายชื่ออำเภอ/เขตไม่สำเร็จ: ${error.message}`, 'error');
   }
+}
+
+async function loadSubdistrictOptions(provinceCode, districtCode) {
+  el.subdistrict.replaceChildren(allOption('ทุกตำบล/แขวง'));
+  el.subdistrict.disabled = true;
+  if (!provinceCode || !districtCode) return;
+
+  try {
+    const data = await fetchAreas(provinceCode);
+    const district = (data.districts || []).find((item) => item.code === districtCode);
+    const fragment = document.createDocumentFragment();
+    fragment.appendChild(allOption('ทุกตำบล/แขวง'));
+    for (const subdistrict of (district && district.subdistricts) || []) {
+      const option = document.createElement('option');
+      option.value = subdistrict.code;
+      option.textContent = subdistrict.name;
+      fragment.appendChild(option);
+    }
+    el.subdistrict.replaceChildren(fragment);
+    el.subdistrict.disabled = !district;
+  } catch (error) {
+    setStatus(`โหลดรายชื่อตำบล/แขวงไม่สำเร็จ: ${error.message}`, 'error');
+  }
+}
+
+el.district.addEventListener('change', () => {
+  clearPointScope();
+  const code = el.district.value;
+  state.districtId = code || null;
+  state.districtName = code ? selectedText(el.district) : '';
+  loadSubdistrictOptions(el.province.value, code);
+  if (state.query) requestSearch();
 });
 
-el.placeQuery.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') {
-    event.preventDefault();
-    el.placeSearchBtn.click();
+el.subdistrict.addEventListener('change', () => {
+  clearPointScope();
+  const code = el.subdistrict.value;
+  if (code) {
+    state.districtId = code;
+    state.districtName = selectedText(el.subdistrict);
+  } else {
+    const districtCode = el.district.value;
+    state.districtId = districtCode || null;
+    state.districtName = districtCode ? selectedText(el.district) : '';
   }
-});
-
-el.placeResult.addEventListener('change', () => {
-  applyPlace(Number(el.placeResult.value));
+  if (state.query) requestSearch();
 });
 
 
@@ -584,11 +645,10 @@ el.resetBtn.addEventListener('click', () => {
   el.limit.value = '2000';
   el.fetchAll.checked = true;
   el.province.value = '10';
-  el.useArea.checked = false;
-  syncAreaInputs();
-  el.placeResultField.hidden = true;
-  el.placeResult.replaceChildren();
-  placeItems = [];
+  clearPointScope();
+  el.district.value = '';
+  el.subdistrict.value = '';
+  loadAreaOptions('10');
   state.place = null;
   el.areaCard.hidden = true;
   resetEvents();
@@ -643,6 +703,26 @@ function buildQuery() {
     provinceName: provinceByCode.get(geocode).name,
   };
 
+  // อำเภอ/เขต และตำบล/แขวง: API ไม่รับรหัสพื้นที่ย่อย จึงกรองจากชื่อในผลลัพธ์จังหวัดอีกชั้น
+  const districtCode = String(el.district.value || '');
+  const subdistrictCode = String(el.subdistrict.value || '');
+  if (districtCode) {
+    query.districtCode = districtCode;
+    query.districtName = selectedText(el.district);
+  }
+  if (subdistrictCode) {
+    query.subdistrictCode = subdistrictCode;
+    query.subdistrictName = selectedText(el.subdistrict);
+  }
+  if (query.districtName || query.subdistrictName) {
+    query.areaLabel = [
+      query.subdistrictName ? `ตำบล/แขวง ${query.subdistrictName}` : '',
+      query.districtName ? `อำเภอ/เขต ${query.districtName}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+
   if (el.useArea.checked) {
     const lat = Number(el.lat.value);
     const lon = Number(el.lon.value);
@@ -655,6 +735,27 @@ function buildQuery() {
   }
 
   return query;
+}
+
+/** ตัดคำนำหน้าชนิดพื้นที่และช่องว่าง เพื่อเทียบชื่อที่ API ส่งมากับรายการพื้นที่ */
+function normalizeAreaName(value) {
+  return String(value || '')
+    .replace(/\s+/g, '')
+    .replace(/^(เขต|อำเภอ|ตำบล|แขวง|กิ่งอำเภอ|อ\.|ต\.)/, '');
+}
+
+/** กรองผลลัพธ์จังหวัดตามอำเภอ/ตำบลที่เลือกจากรายการ (API ไม่มีพารามิเตอร์ระดับนี้) */
+function filterRowsByArea(rows, query) {
+  if (!query.districtName && !query.subdistrictName) return rows;
+
+  const districtName = normalizeAreaName(query.districtName);
+  const subdistrictName = normalizeAreaName(query.subdistrictName);
+
+  return rows.filter((accident) => {
+    if (districtName && normalizeAreaName(accident.district) !== districtName) return false;
+    if (subdistrictName && normalizeAreaName(accident.subdistrict) !== subdistrictName) return false;
+    return true;
+  });
 }
 
 function setSearchBusy(busy) {
@@ -744,7 +845,10 @@ async function runSearch() {
       if (rows.length >= MAX_ROWS || pages >= 200) break;
     }
 
-    state.rows = rows;
+    const fetched = rows.length;
+    const filtered = filterRowsByArea(rows, query);
+
+    state.rows = filtered;
     state.query = { ...query, sources };
     state.page = 1;
     state.sortKey = 'datetime';
@@ -755,34 +859,54 @@ async function runSearch() {
 
     buildVehicleOptions();
     render();
-    if (rows.length > 0) activateTab('results');
+    if (filtered.length > 0) activateTab('results');
 
-    if (rows.length === 0) {
-      setStatus('ไม่พบข้อมูลตามเงื่อนไขที่กำหนด');
-    } else if (rows.length < grandTotal) {
+    const areaLabel = query.areaLabel;
+    const areaFiltered = Boolean(areaLabel);
+
+    if (filtered.length === 0) {
       setStatus(
-        `ดึงข้อมูลได้ ${fmtNum(rows.length)} จากทั้งหมด ${fmtNum(grandTotal)} รายการ (ถึงขีดจำกัด ${fmtNum(MAX_ROWS)})`,
+        areaFiltered
+          ? `ไม่พบข้อมูลใน${areaLabel} (ดึงข้อมูลทั้งจังหวัดมา ${fmtNum(fetched)} รายการ)`
+          : 'ไม่พบข้อมูลตามเงื่อนไขที่กำหนด',
+        areaFiltered ? 'error' : undefined
+      );
+    } else if (areaFiltered) {
+      const suffix = multiSource ? ` จาก ${sources.length} แหล่งข้อมูล` : '';
+      const partial =
+        fetched < grandTotal
+          ? ` · ดึงข้อมูลทั้งจังหวัดได้ ${fmtNum(fetched)}/${fmtNum(grandTotal)} รายการ อาจไม่ครบ`
+          : '';
+      setStatus(
+        `ดึงข้อมูลสำเร็จ ${fmtNum(filtered.length)} รายการ ใน${areaLabel}${suffix}${partial}`,
+        fetched < grandTotal ? 'error' : undefined
+      );
+    } else if (fetched < grandTotal) {
+      setStatus(
+        `ดึงข้อมูลได้ ${fmtNum(fetched)} จากทั้งหมด ${fmtNum(grandTotal)} รายการ (ถึงขีดจำกัด ${fmtNum(MAX_ROWS)})`,
         'error'
       );
     } else {
       const suffix = multiSource ? ` จาก ${sources.length} แหล่งข้อมูล` : '';
-      setStatus(`ดึงข้อมูลสำเร็จ ${fmtNum(rows.length)} รายการ${suffix}`);
+      setStatus(`ดึงข้อมูลสำเร็จ ${fmtNum(fetched)} รายการ${suffix}`);
     }
 
     if (query.point) {
       const place = state.place;
       const sameSpot =
         place && Math.abs(place.lat - query.point.lat) < 1e-4 && Math.abs(place.lon - query.point.lon) < 1e-4;
-      loadAreaInfo(query.point, query.buffer, rows.length, sameSpot ? place.name : '', query);
+      loadAreaInfo(query.point, query.buffer, fetched, sameSpot ? place.name : '', query);
     } else {
       el.areaCard.hidden = true;
-      state.districtId = null;
-      state.districtName = '';
+      if (!el.district.value) {
+        state.districtId = null;
+        state.districtName = '';
+      }
     }
 
     scheduleEventsLoad();
 
-    if (rows.length > 0) {
+    if (filtered.length > 0) {
       loadRisk(query);
     } else {
       state.risk = null;
@@ -2010,12 +2134,16 @@ function movePin(lat, lon, { search = false } = {}) {
   el.lat.value = Number(lat).toFixed(6);
   el.lon.value = Number(lon).toFixed(6);
 
-  if (!el.useArea.checked) {
-    el.useArea.checked = true;
-    syncAreaInputs();
-  }
+  // เลือกจุดบนแผนที่ = ใช้พื้นที่รอบจุดแทนการกรองระดับอำเภอ/ตำบล
+  el.district.value = '';
+  el.subdistrict.replaceChildren(allOption('ทุกตำบล/แขวง'));
+  el.subdistrict.disabled = true;
+  state.districtId = null;
+  state.districtName = '';
 
+  if (!el.useArea.checked) el.useArea.checked = true;
   state.place = null;
+  syncAreaInputs();
 
   if (mapState.pinMarker) mapState.pinMarker.setLatLng([lat, lon]);
   if (mapState.circle) mapState.circle.setLatLng([lat, lon]);
@@ -2117,22 +2245,35 @@ async function loadClusters() {
   return state.clusters;
 }
 
-/** ตัวเลือกพื้นที่: ทั้งจังหวัด (2 หลัก) และอำเภอของจุดที่ค้นหา (4 หลัก) */
+/** ตัวเลือกพื้นที่ของจุดเสี่ยง: จังหวัด (2 หลัก) / อำเภอ (4) / ตำบล (6) */
 function renderRiskScopes() {
   const query = state.query;
   if (!query) return;
 
+  const provinceCode = String(query.geocode).padStart(2, '0');
   const options = [
     {
-      value: String(query.geocode).padStart(2, '0'),
+      value: provinceCode,
       label: `ทั้งจังหวัด (${query.provinceName || query.geocode})`,
     },
   ];
 
-  if (state.districtId) {
+  if (query.districtCode) {
+    options.push({ value: query.districtCode, label: `อำเภอ/เขต ${query.districtName || query.districtCode}` });
+  }
+  if (query.subdistrictCode) {
+    options.push({
+      value: query.subdistrictCode,
+      label: `ตำบล/แขวง ${query.subdistrictName || query.subdistrictCode}`,
+    });
+  }
+
+  // กรณีเลือกจุดบนแผนที่: ใช้ระดับอำเภอ/ตำบลที่ API บอกมาจากพิกัด
+  if (state.districtId && !options.some((item) => item.value === String(state.districtId))) {
+    const level = String(state.districtId).length >= 6 ? 'ตำบล/แขวง' : 'อำเภอ/เขต';
     options.push({
       value: String(state.districtId),
-      label: `อำเภอ/เขต ${state.districtName || state.districtId}`,
+      label: `${level} ${state.districtName || state.districtId}`,
     });
   }
 
@@ -2146,8 +2287,13 @@ function renderRiskScopes() {
     el.riskScope.appendChild(option);
   }
 
-  if (options.some((item) => item.value === current)) {
+  const preferred = query.subdistrictCode || query.districtCode || (state.districtId ? String(state.districtId) : '');
+  const keep = state.riskScopeTouched && options.some((item) => item.value === current);
+
+  if (keep) {
     el.riskScope.value = current;
+  } else if (preferred && options.some((item) => item.value === String(preferred))) {
+    el.riskScope.value = String(preferred);
   }
 }
 
@@ -3118,17 +3264,22 @@ ui.layerRisks.addEventListener('change', () => {
 /* ------------------------ floating place search ---------------------- */
 
 let mapSearchSeq = 0;
+let placeItems = [];
 
 function hideMapSearchResults() {
   ui.mapSearchResults.hidden = true;
   ui.mapSearchResults.replaceChildren();
 }
 
-/** เลือกสถานที่จากช่องค้นหาบนแผนที่ → ใช้ตัวแปร/ช่องเดียวกับแท็บตัวกรอง แล้วค้นหาทันที */
+/** เลือกสถานที่จากช่องค้นหาบนแผนที่ → ตั้งจุดค้นหาแล้วค้นหาทันที */
 function pickPlace(index) {
-  el.placeResult.selectedIndex = index;
-  applyPlace(index);
+  const item = placeItems[index];
+  if (!item) return;
+
   hideMapSearchResults();
+  movePin(item.lat, item.lon);
+  state.place = { name: item.name, displayName: item.displayName, lat: item.lat, lon: item.lon };
+  if (mapState.ready) mapState.map.setView([item.lat, item.lon], 15, { animate: true });
   requestSearch();
 }
 
@@ -3154,16 +3305,6 @@ async function runMapSearch() {
     }
 
     placeItems = items;
-    el.placeQuery.value = query;
-    el.placeResult.replaceChildren(
-      ...items.map((item, index) => {
-        const option = document.createElement('option');
-        option.value = String(index);
-        option.textContent = item.displayName;
-        return option;
-      })
-    );
-    el.placeResultField.hidden = false;
     setStatus('');
 
     if (items.length === 1) {
@@ -3218,6 +3359,14 @@ document.addEventListener('keydown', (event) => {
 let provinceFlySeq = 0;
 
 el.province.addEventListener('change', async () => {
+  const hadPoint = Boolean(state.query && state.query.point);
+  clearPointScope();
+  state.districtId = null;
+  state.districtName = '';
+  el.subdistrict.value = '';
+  loadAreaOptions(el.province.value);
+  if (hadPoint) requestSearch();
+
   const info = provinceByCode.get(String(el.province.value));
   if (!info || !mapState.ready) return;
 
@@ -3398,6 +3547,7 @@ window.addEventListener('resize', hideInfo);
   applyTheme(document.documentElement.dataset.theme || 'light', { persist: false });
   setupDateControls();
   setDefaultDates();
+  syncAreaInputs();
   await loadProvinces();
 
   const authenticated = await checkSession();

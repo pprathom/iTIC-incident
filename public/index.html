@@ -18,7 +18,7 @@
       })();
     </script>
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
-    <link rel="stylesheet" href="styles.css?v=12" />
+    <link rel="stylesheet" href="styles.css?v=14" />
   </head>
   <body>
     <header class="topbar">
@@ -135,38 +135,40 @@
                   <select id="province" required></select>
                 </label>
 
+                <div class="grid-2">
+                  <label class="field">
+                    <span>อำเภอ / เขต</span>
+                    <select id="district" aria-label="อำเภอหรือเขต"></select>
+                  </label>
+                  <label class="field">
+                    <span>ตำบล / แขวง</span>
+                    <select id="subdistrict" aria-label="ตำบลหรือแขวง"></select>
+                  </label>
+                </div>
+
                 <label class="field checkbox-field">
                   <input id="use-area" type="checkbox" />
                   <span>จำกัดพื้นที่รอบจุด (เลือกจุดได้จากโหมด “เลือกบริเวณ” บนแผนที่)</span>
                 </label>
 
                 <div class="area-fields">
-                  <label class="field">
-                    <span>ค้นหาสถานที่ (ชื่อแยก / ถนน)</span>
-                    <div class="input-row">
-                      <input id="place-query" type="text" placeholder="เช่น แยกพญาไท" autocomplete="off" />
-                      <button type="button" class="btn btn-outline" id="place-search-btn">ค้นหา</button>
-                    </div>
-                  </label>
-
-                  <label class="field" id="place-result-field" hidden>
-                    <span>เลือกสถานที่ที่พบ</span>
-                    <select id="place-result"></select>
-                  </label>
-
                   <div class="grid-3">
                     <label class="field">
                       <span>ละติจูด</span>
-                      <input id="lat" type="number" step="any" placeholder="13.7563" disabled />
+                      <input id="lat" type="text" inputmode="decimal" placeholder="—" readonly />
                     </label>
                     <label class="field">
                       <span>ลองจิจูด</span>
-                      <input id="lon" type="number" step="any" placeholder="100.5018" disabled />
+                      <input id="lon" type="text" inputmode="decimal" placeholder="—" readonly />
                     </label>
                     <label class="field">
                       <span>รัศมี (ม.)</span>
                       <input id="buffer" type="number" min="1" step="any" value="1000" disabled />
                     </label>
+                  </div>
+                  <div class="area-point-actions">
+                    <button type="button" class="btn btn-outline btn-sm" id="clear-point" hidden>ล้างจุดที่เลือก</button>
+                    <span class="muted small" id="point-hint">ยังไม่ได้เลือกจุดบนแผนที่</span>
                   </div>
                 </div>
               </fieldset>
@@ -475,6 +477,6 @@
     </dialog>
 
     <script src="vendor/leaflet/leaflet.js"></script>
-    <script src="app.js?v=14"></script>
+    <script src="app.js?v=16"></script>
   </body>
 </html>

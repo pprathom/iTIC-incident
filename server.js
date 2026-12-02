@@ -236,6 +236,73 @@ function loadProvinces() {
   return provinceCache;
 }
 
+/* ------------------------------------------------------------------ */
+/* Areas (province → district → subdistrict reference data)           */
+/* ------------------------------------------------------------------ */
+
+const AREAS_FILE = path.join(__dirname, 'data', 'areas.csv');
+let areaCache = null;
+
+/**
+ * โหลดพื้นที่การปกครองจาก data/areas.csv (สร้างโดย scripts/build-areas.js)
+ * @returns {Map<string, {code: string, name: string, districts: Array<{code: string, name: string, subdistricts: Array<{code: string, name: string}>}>}>}
+ */
+function loadAreas() {
+  if (areaCache) return areaCache;
+
+  areaCache = new Map();
+  try {
+    const text = fs.readFileSync(AREAS_FILE, 'utf8').replace(/^\uFEFF/, '');
+    const lines = text.split(/\r?\n/).filter((line) => line.trim());
+    lines.shift(); // header
+
+    for (const line of lines) {
+      const [provinceCode, provinceName, districtCode, districtName, subdistrictCode, subdistrictName] =
+        line.split(',');
+      if (!/^\d{2}$/.test(provinceCode || '') || !districtName || !subdistrictName) continue;
+
+      let province = areaCache.get(provinceCode);
+      if (!province) {
+        province = { code: provinceCode, name: provinceName || '', districts: [] };
+        areaCache.set(provinceCode, province);
+      }
+
+      let district = province.districts.find((item) => item.code === districtCode);
+      if (!district) {
+        district = { code: districtCode, name: districtName, subdistricts: [] };
+        province.districts.push(district);
+      }
+
+      district.subdistricts.push({ code: subdistrictCode, name: subdistrictName });
+    }
+
+    console.log(`  ➜  areas loaded: ${areaCache.size} provinces`);
+  } catch (error) {
+    console.error('[areas] cannot read', AREAS_FILE, error.message);
+    areaCache = new Map();
+  }
+  return areaCache;
+}
+
+/** GET /api/areas?province=10 — อำเภอ/เขต และตำบล/แขวงของจังหวัด */
+function handleAreas(req, res) {
+  if (!getSession(req)) return sendJSON(res, 401, { error: 'กรุณาเข้าสู่ระบบก่อน' });
+
+  const url = new URL(req.url, 'http://localhost');
+  const provinceCode = String(url.searchParams.get('province') || '').trim();
+  if (!/^\d{2}$/.test(provinceCode)) {
+    return sendJSON(res, 400, { error: 'ต้องระบุรหัสจังหวัด (2 หลัก)' });
+  }
+
+  const province = loadAreas().get(provinceCode);
+  if (!province) return sendJSON(res, 404, { error: 'ไม่พบข้อมูลพื้นที่ของจังหวัดนี้' });
+
+  sendJSON(res, 200, {
+    province: { code: province.code, name: province.name },
+    districts: province.districts,
+  });
+}
+
 
 /* ------------------------------------------------------------------ */
 /* API routes                                                         */
@@ -1085,6 +1152,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/provinces' && req.method === 'GET') {
       return sendJSON(res, 200, { data: loadProvinces() });
     }
+    if (pathname === '/api/areas' && req.method === 'GET') return await handleAreas(req, res);
     if (pathname === '/api/accidents' && req.method === 'POST') return await handleAccidents(req, res);
     if (pathname === '/api/area' && req.method === 'GET') return await handleArea(req, res);
     if (pathname === '/api/geocode' && req.method === 'GET') return await handleGeocode(req, res);
