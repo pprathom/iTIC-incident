@@ -2995,7 +2995,6 @@ el.exportDetailBtn.addEventListener('click', () => {
 const ui = {
   tabs: Array.from(document.querySelectorAll('.tab')),
   panes: Array.from(document.querySelectorAll('.tab-pane')),
-  panelToggle: $('panel-toggle'),
   tableToggle: $('table-toggle'),
   openTable: $('open-table'),
   exportMenu: $('export-menu'),
@@ -3031,8 +3030,6 @@ function activateTab(name, { focus = false } = {}) {
     pane.hidden = pane.dataset.pane !== name;
     pane.classList.toggle('is-active', pane.dataset.pane === name);
   }
-  // ถ้าแผงถูกซ่อนอยู่ ให้เปิดกลับมาเมื่อผู้ใช้เลือกแท็บ
-  if (el.appView.classList.contains('panel-collapsed')) setPanelCollapsed(false);
 }
 
 for (const tab of ui.tabs) {
@@ -3049,18 +3046,6 @@ for (const tab of ui.tabs) {
     activateTab(ui.tabs[next].dataset.tab, { focus: true });
   });
 }
-
-/* ---------------------------- side panel ----------------------------- */
-
-function setPanelCollapsed(collapsed) {
-  el.appView.classList.toggle('panel-collapsed', collapsed);
-  ui.panelToggle.textContent = collapsed ? 'แสดงแผง' : 'ซ่อนแผง';
-  ui.panelToggle.setAttribute('aria-expanded', String(!collapsed));
-}
-
-ui.panelToggle.addEventListener('click', () => {
-  setPanelCollapsed(!el.appView.classList.contains('panel-collapsed'));
-});
 
 /* ----------------------------- table drawer -------------------------- */
 
@@ -3163,7 +3148,6 @@ ui.splitter.addEventListener('pointerdown', (event) => {
   event.preventDefault();
   ui.splitter.setPointerCapture(event.pointerId);
   document.body.classList.add('is-resizing');
-  if (el.appView.classList.contains('panel-collapsed')) setPanelCollapsed(false);
 
   const left = el.appView.getBoundingClientRect().left;
   const move = (moveEvent) => setPanelWidth(moveEvent.clientX - left);
