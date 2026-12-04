@@ -593,7 +593,7 @@ async function handleDistrictStats(req, res) {
   } else {
     return sendJSON(res, 400, { error: 'ต้องระบุ lat/lon หรือ district_id (4 หลัก)' });
   }
-  if (clusterId && /^\d+$/.test(clusterId)) params.set('id', clusterId);
+  if (clusterId && /^\d+$/.test(clusterId)) params.set('cluster_id', clusterId);
 
   const key = `district-stats:${params.toString()}`;
   const cached = cacheGet(key);

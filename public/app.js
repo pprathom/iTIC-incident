@@ -651,6 +651,7 @@ el.resetBtn.addEventListener('click', () => {
   loadAreaOptions('10');
   state.place = null;
   el.areaCard.hidden = true;
+  lastAreaView = null;
   resetEvents();
   state.risk = null;
   el.riskCard.hidden = true;
@@ -898,6 +899,7 @@ async function runSearch() {
       loadAreaInfo(query.point, query.buffer, fetched, sameSpot ? place.name : '', query);
     } else {
       el.areaCard.hidden = true;
+      lastAreaView = null;
       if (!el.district.value) {
         state.districtId = null;
         state.districtName = '';
@@ -1116,7 +1118,7 @@ function renderAreaStats(payload, summary, buffer) {
         title: `จำนวนอุบัติเหตุของ${name}`,
         text:
           `จำนวนอุบัติเหตุรวมของ${name} (ค่า total_accident จาก iTIC) ตาม${clusterRef}\n` +
-          'แอปเลือกชุดข้อมูลที่ทับซ้อนกับช่วงวันที่ค้นหามากที่สุดให้ (เหมือนแผงจุดเสี่ยง) ตัวเลขนี้นับทั้งช่วงของชุดข้อมูล ไม่ใช่เฉพาะช่วงวันที่ที่ค้นหา และไม่ขึ้นกับตัวกรองอื่นในแอป\n' +
+          'ใช้ชุดข้อมูลเดียวกับแผงจุดเสี่ยง (ถ้ายังไม่เลือกเอง แอปจะเลือกชุดที่ทับซ้อนกับช่วงวันที่ค้นหามากที่สุดให้) ตัวเลขนี้นับทั้งช่วงของชุดข้อมูล ไม่ใช่เฉพาะช่วงวันที่ที่ค้นหา และไม่ขึ้นกับตัวกรองอื่นในแอป\n' +
           (coverageNote ? `${coverageNote}\n` : '') +
           'ถ้าต้องการจำนวนตามช่วงที่ค้นหา ดูการ์ด “ในรัศมี …” หรือแท็บผลลัพธ์',
       })
@@ -1135,6 +1137,7 @@ function renderAreaStats(payload, summary, buffer) {
 /**
  * /api/area เรียก get_by_district โดยไม่ระบุชุดข้อมูล ทำให้ API เลือกชุดของตัวเอง (เช่น อุบัติเหตุ 2567)
  * จึงขอสถิติอำเภอซ้ำด้วยชุดข้อมูลที่ตรงกับช่วงวันที่ค้นหา (เหมือนที่แผงจุดเสี่ยงเลือก) เพื่อให้ตัวเลขสอดคล้องกัน
+ * หมายเหตุ: get_by_district รับพารามิเตอร์ชื่อ cluster_id (ไม่ใช่ id) — ฝั่งเซิร์ฟเวอร์แมปให้แล้ว
  */
 async function refineDistrictStats(payload, point, query) {
   const current = payload.districtStats;
@@ -1151,6 +1154,29 @@ async function refineDistrictStats(payload, point, query) {
   } catch (error) {
     console.warn('district-stats:', error.message); // ใช้ค่าที่ API เลือกให้ต่อไป
   }
+}
+
+/** การ์ดบริเวณล่าสุด: ใช้รีเฟรชสถิติอำเภอเมื่อผู้ใช้เปลี่ยนชุดข้อมูลจุดเสี่ยง */
+let lastAreaView = null;
+
+/** ดึงสถิติอำเภอใหม่ตามชุดข้อมูล (cluster) ที่เลือกอยู่ แล้ววาดการ์ดบริเวณซ้ำ */
+async function refreshAreaStatsForCluster() {
+  if (!lastAreaView || !state.query || !state.query.point) return;
+
+  const clusterId = String(el.riskCluster.value || '');
+  if (!/^\d+$/.test(clusterId)) return;
+
+  const point = state.query.point;
+  try {
+    const params = new URLSearchParams({ lat: point.lat, lon: point.lon, cluster_id: clusterId });
+    const result = await api(`/api/district-stats?${params.toString()}`);
+    lastAreaView.payload.districtStats = (result && result.district) || null;
+  } catch (error) {
+    console.warn('district-stats:', error.message);
+    return;
+  }
+
+  renderAreaStats(lastAreaView.payload, lastAreaView.summary, lastAreaView.buffer);
 }
 
 async function loadAreaInfo(point, buffer, count, preferredTitle, query) {
@@ -1197,6 +1223,7 @@ async function loadAreaInfo(point, buffer, count, preferredTitle, query) {
   }
 
   renderAreaChips(payload, point, buffer, count);
+  lastAreaView = { payload, summary, buffer };
   renderAreaStats(payload, summary, buffer);
 
   // เมื่อรู้รหัสอำเภอแล้ว ให้สลับพื้นที่ของแผงจุดเสี่ยงเป็นระดับอำเภอ (ถ้าผู้ใช้ยังไม่เลือกเอง)
@@ -2508,6 +2535,8 @@ el.riskCluster.addEventListener('change', () => {
   state.riskClusterTouched = true;
   const cluster = clusterById(el.riskCluster.value);
   if (cluster) el.riskOrder.value = String(cluster.defaultOrderId || 1);
+  // การ์ดบริเวณแสดงสถิติอำเภอของชุดข้อมูลนี้ จึงต้องอัปเดตตามไปด้วย
+  refreshAreaStatsForCluster();
   loadRisk(state.query);
 });
 
